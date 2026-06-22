@@ -18,6 +18,7 @@ import {
   readJsonFile,
 } from "@cockpit/shared-utils"
 import { getSessionPreview } from "@cockpit/feature-agent/server/state/globalState"
+import { subscribeStream, unsubscribeStream, getReplay } from "../streamSubscribers"
 
 interface GlobalSession {
   cwd: string
@@ -129,13 +130,40 @@ const watchStateFile = (
  * sender fibers are all interrupted automatically.
  */
 export const handleGlobalState = (
-  conn: WSConnection
+  conn: WSConnection,
+  rawWs: WebSocket
 ): Effect.Effect<void, WSError | FSError, Scope.Scope> =>
   Effect.gen(function* () {
     // Heartbeat
     yield* Effect.forkScoped(
       Effect.repeat(conn.send({ type: "ping" }), HEARTBEAT_INTERVAL)
     )
+
+    // 流订阅消息处理：subscribe-stream / unsubscribe-stream
+    // （stream subscription handler: process client subscribe/unsubscribe messages）
+    yield* Effect.forkScoped(
+      Stream.runForEach(conn.messages, (msg) => {
+        const m = msg as { type?: string; cwd?: string; sessionId?: string };
+        if (m.type === 'subscribe-stream' && m.cwd && m.sessionId) {
+          subscribeStream(m.cwd, m.sessionId, rawWs);
+          // 重放环形缓冲区中的历史事件，让新客户端立即追上进度
+          // （对标 claudecodeui 的 replayEvents 和 yepanywhere 的 getMessageHistory）
+          const replay = getReplay(m.cwd, m.sessionId);
+          for (const event of replay) {
+            try {
+              if (rawWs.readyState === rawWs.OPEN) {
+                rawWs.send(JSON.stringify(event));
+              }
+            } catch {
+              /* ignore send errors */
+            }
+          }
+        } else if (m.type === 'unsubscribe-stream' && m.cwd && m.sessionId) {
+          unsubscribeStream(m.cwd, m.sessionId, rawWs);
+        }
+        return Effect.void;
+      })
+    );
 
     // trigger queue
     const trigger = yield* Queue.unbounded<void>()
@@ -173,7 +201,7 @@ export const runGlobalStateHandler = (ws: WebSocket): void => {
   const program = Effect.scoped(
     Effect.gen(function* () {
       const conn = yield* fromWebSocket(ws, "global-state")
-      yield* handleGlobalState(conn)
+      yield* handleGlobalState(conn, ws)
     })
   )
   // Interrupt the fiber on WS close

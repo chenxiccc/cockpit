@@ -8,6 +8,7 @@ import { ValidationError } from '@cockpit/effect-core';
 import { runClaudeTurn } from '../pty/claudePtyDriver';
 import { mapLineToEvents, initEvent, resultEvent } from '../pty/ptySseMapper';
 import { randomUUID } from 'crypto';
+import { broadcastToStream, pushReplay } from '../../../../../../src/lib/streamSubscribers';
 
 interface ImageData {
   type: 'base64';
@@ -122,6 +123,40 @@ export const POST = handler((request) =>
           }
         };
 
+        // ── 跨设备流同步基础设施（cross-device streaming sync infra）──
+        // 序列号：用于客户端去重（seq for client-side deduplication）
+        let streamSeq = 0;
+        // 流式文本累积追踪：新客户端订阅时发送当前已累积的完整文本用于追赶
+        // 对标 yepanywhere 的 getStreamingContent()
+        let accumulatedStreamText = '';
+        // PTY 路径的有效 cwd（请求体可能未传，`runClaudeTurn` 内部有 `process.cwd()` fallback）
+        const effectiveCwd = cwd || process.cwd();
+
+        // 广播辅助函数：pushReplay + broadcastToStream
+        // 环形缓冲区由 streamSubscribers.ts 集中管理，新客户端订阅时重放
+        function broadcastStreamEvent(
+          sid: string,
+          ev: Record<string, unknown>,
+          trackText?: boolean
+        ): void {
+          const streamEvent = {
+            type: 'stream-chunk',
+            cwd: effectiveCwd,
+            sessionId: sid,
+            seq: streamSeq++,
+            event: ev,
+          };
+          pushReplay(effectiveCwd, sid, streamEvent);
+          broadcastToStream(effectiveCwd, sid, streamEvent);
+          // 追踪流式文本增量（track text_delta for catch-up）
+          if (trackText) {
+            const inner = ev as { event?: { type?: string; delta?: { type?: string; text?: string } } };
+            if (inner.event?.type === 'content_block_delta' && inner.event.delta?.type === 'text_delta') {
+              accumulatedStreamText += inner.event.delta.text || '';
+            }
+          }
+        }
+
         // Track the actual sessionId (may be obtained from the stream)
         let actualSessionId = sessionId;
 
@@ -152,6 +187,9 @@ export const POST = handler((request) =>
               onJsonlLine: (line) => {
                 for (const ev of mapLineToEvents(line, sid)) {
                   safeEnqueue(`data: ${JSON.stringify(ev)}\n\n`);
+                  // 跨设备同步：广播 JSONL 事件到订阅的 WebSocket 客户端
+                  // （cross-device sync: broadcast jsonl events to subscribed WebSocket clients）
+                  broadcastStreamEvent(sid, ev, true);
                 }
               },
               // floating-window dual-view: raw PTY output is forwarded to the frontend xterm over the same SSE channel
@@ -183,10 +221,14 @@ export const POST = handler((request) =>
               const title = await getSessionTitle(cwd, sid);
               await updateGlobalState(cwd, sid, 'unread', title);
             }
+            // 跨设备同步：通知所有订阅客户端流已结束（cross-device: notify subscribers stream ended）
+            broadcastStreamEvent(sid, { type: 'stream_end', accumulatedText: accumulatedStreamText });
             safeEnqueue('data: [DONE]\n\n');
           } catch (err) {
             if (!queryAbortController.signal.aborted) {
               safeEnqueue(`data: ${JSON.stringify({ type: 'error', error: String(err) })}\n\n`);
+              // 跨设备同步：广播错误（cross-device: broadcast error to subscribers）
+              broadcastStreamEvent(sid, { type: 'error', error: String(err) });
             }
           }
           safeClose();
@@ -284,6 +326,16 @@ export const POST = handler((request) =>
                 // Send SSE-formatted data
                 const data = `data: ${JSON.stringify(message)}\n\n`;
                 safeEnqueue(data);
+                // 跨设备同步：广播 SDK 消息到订阅的 WebSocket 客户端
+                // （cross-device sync: broadcast SDK messages to subscribed WebSocket clients）
+                if (actualSessionId) {
+                  const msg = message as { type?: string; subtype?: string; session_id?: string };
+                  broadcastStreamEvent(
+                    actualSessionId,
+                    message as Record<string, unknown>,
+                    msg.type === 'stream_event',
+                  );
+                }
               }
             } catch (streamError) {
               // If user cancelled (abort), stop immediately — do not retry
@@ -318,6 +370,10 @@ export const POST = handler((request) =>
           }
 
           // Send end marker
+          // 跨设备同步：通知所有订阅客户端流已结束（cross-device: notify subscribers stream ended）
+          if (actualSessionId) {
+            broadcastStreamEvent(actualSessionId, { type: 'stream_end', accumulatedText: accumulatedStreamText });
+          }
           safeEnqueue('data: [DONE]\n\n');
           safeClose();
         } catch (error) {
@@ -335,6 +391,10 @@ export const POST = handler((request) =>
           }
           console.error('Stream error:', error);
           safeEnqueue(`data: ${JSON.stringify({ type: 'error', error: String(error) })}\n\n`);
+          // 跨设备同步：广播错误（cross-device: broadcast error to subscribers）
+          if (actualSessionId) {
+            broadcastStreamEvent(actualSessionId, { type: 'error', error: String(error) });
+          }
           safeClose();
         }
       },

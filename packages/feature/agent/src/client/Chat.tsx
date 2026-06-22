@@ -15,6 +15,7 @@ import { UserMessagesModal } from './UserMessagesModal';
 import { useChatContextOptional } from './ChatContext';
 import { useChatHistory } from './useChatHistory';
 import { useChatStream } from './useChatStream';
+import { useLiveStream } from './useLiveStream';
 import { MessageList, MessageListHandle } from './MessageList';
 import { ChatInput } from './ChatInput';
 import { XtermFloatingWindow, XtermFloatingHandle } from './XtermFloatingWindow';
@@ -77,6 +78,10 @@ export function Chat({ tabId, initialCwd, initialSessionId, engine, ollamaModel,
   const [isCommentsListOpen, setIsCommentsListOpen] = useState(false);
   const [isUserMessagesOpen, setIsUserMessagesOpen] = useState(false);
   const [historyTokenUsage, setHistoryTokenUsage] = useState<TokenUsage | null>(null);
+  // 标记当前客户端是否发起了 SSE 请求 — 用于 useLiveStream 判断是否需要 WebSocket 订阅
+  // （tracks whether the current client initiated the SSE connection — used by useLiveStream
+  //   to decide whether to subscribe to WebSocket stream-chunks）
+  const [isSseActive, setIsSseActive] = useState(false);
   // Execution mode (per-tab): controlled by TabInfo.chatMode (persisted); falls back to local state when no prop (standalone use)
   // Default 'sdk' (Claude Agent SDK) — tabs without an explicit choice run in SDK mode
   const [localChatMode, setLocalChatMode] = useState<ChatMode>('sdk');
@@ -144,7 +149,7 @@ export function Chat({ tabId, initialCwd, initialSessionId, engine, ollamaModel,
     const isBangCmd = firstLine.startsWith('!') && firstLine.length > 1;
     if (isBangCmd) {
       const command = firstLine.slice(1).trim();
-      if (!command) { handleSend(content, images); return; }
+      if (!command) { setIsSseActive(true); handleSend(content, images); return; }
 
       const userNote = content.split('\n').slice(1).join('\n').trim();
 
@@ -157,12 +162,15 @@ export function Chat({ tabId, initialCwd, initialSessionId, engine, ollamaModel,
         const exitInfo = data.exitCode ? ` (exit code: ${data.exitCode})` : '';
         let message = t('chat.executedCommand', { command, exitInfo, output });
         if (userNote) message += `\n\n${userNote}`;
+        setIsSseActive(true);
         handleSend(message, images);
       } else {
+        setIsSseActive(true);
         handleSend(t('chat.executedCommandFailed', { command, error: exit.cause }), images);
       }
       return;
     }
+    setIsSseActive(true);
     handleSend(content, images);
   }, [handleSend, initialCwd, t]);
 
@@ -192,6 +200,21 @@ export function Chat({ tabId, initialCwd, initialSessionId, engine, ollamaModel,
     prevActiveRef.current = isActive;
   }, [isActive, sessionId, initialCwd, isLoading, loadHistoryByCwdAndSessionId]);
 
+  // 跨设备实时流同步：当当前客户端不是 SSE 流的发起者时（isSseActive === false），
+  // 通过 WebSocket 订阅实时流式 token 更新。
+  // 当 isSseActive 为 true 时，说明当前客户端正在通过 SSE 直接接收流 — 跳过 WebSocket 订阅。
+  // （cross-device streaming sync: subscribe to WebSocket stream-chunks when the current
+  //   client is not the SSE initiator. 对标 claudecodeui 的 chat.subscribe 和
+  //   yepanywhere 的 createSessionSubscription.）
+  useLiveStream({
+    sessionId,
+    cwd: initialCwd,
+    isSseActive,
+    messages,
+    setMessages,
+    onSessionId: setSessionId,
+  });
+
   // PTY floating window: clear the screen at the start of a new turn (isLoading rising edge)
   useEffect(() => {
     if (chatMode === 'pty' && isLoading && !prevPtyLoadingRef.current) {
@@ -214,6 +237,12 @@ export function Chat({ tabId, initialCwd, initialSessionId, engine, ollamaModel,
   const prevIsLoadingRef = useRef(false);
   useEffect(() => {
     onLoadingChange?.(isLoading);
+
+    // When loading ends (true → false), reset SSE active flag
+    // so cross-device clients can re-subscribe via WebSocket
+    if (prevIsLoadingRef.current && !isLoading) {
+      setIsSseActive(false);
+    }
 
     // When session completes (loading → not loading), notify parent Workspace to show toast
     if (prevIsLoadingRef.current && !isLoading && initialCwd && sessionId) {

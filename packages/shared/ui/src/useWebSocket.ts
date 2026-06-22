@@ -9,15 +9,19 @@ interface UseWebSocketOptions {
   onMessage: (data: unknown) => void;
   /** Whether enabled, defaults to true */
   enabled?: boolean;
+  /** 连接建立后回调（包括重连），传入 raw WebSocket 用于发送消息 */
+  onOpen?: (ws: WebSocket) => void;
 }
 
 /* ---------- per-URL connection sharing ---------- */
 
 type Listener = (data: unknown) => void;
+type OnOpenCallback = (ws: WebSocket) => void;
 
 interface SharedConnection {
   ws: WebSocket | null;
   listeners: Set<Listener>;
+  onOpenCallbacks: Set<OnOpenCallback>;
   retryCount: number;
   retryTimer: ReturnType<typeof setTimeout> | null;
   connect: () => void;
@@ -33,6 +37,7 @@ function getOrCreateConnection(url: string): SharedConnection {
   const conn: SharedConnection = {
     ws: null,
     listeners: new Set(),
+    onOpenCallbacks: new Set(),
     retryCount: 0,
     retryTimer: null,
 
@@ -43,6 +48,10 @@ function getOrCreateConnection(url: string): SharedConnection {
 
       ws.onopen = () => {
         conn.retryCount = 0;
+        // 通知所有 onOpen 回调（notify all onOpen callbacks, including after reconnect）
+        conn.onOpenCallbacks.forEach(cb => {
+          try { cb(ws); } catch { /* ignore */ }
+        });
       };
 
       ws.onmessage = (e) => {
@@ -88,9 +97,12 @@ function getOrCreateConnection(url: string): SharedConnection {
  * WebSocket hook wrapping connection, auto-reconnect (exponential backoff), and heartbeat handling.
  * Multiple calls with the same URL share a single WebSocket connection.
  */
-export function useWebSocket({ url, onMessage, enabled = true }: UseWebSocketOptions): void {
+export function useWebSocket({ url, onMessage, enabled = true, onOpen }: UseWebSocketOptions): void {
   const onMessageRef = useRef(onMessage);
   useEffect(() => { onMessageRef.current = onMessage; });
+
+  const onOpenRef = useRef(onOpen);
+  useEffect(() => { onOpenRef.current = onOpen; });
 
   useEffect(() => {
     if (!enabled) return;
@@ -99,8 +111,21 @@ export function useWebSocket({ url, onMessage, enabled = true }: UseWebSocketOpt
     const conn = getOrCreateConnection(url);
     conn.listeners.add(listener);
 
+    // 注册 onOpen 回调（register onOpen callback for subscription messages）
+    const onOpenCb: OnOpenCallback = (ws) => {
+      if (onOpenRef.current) {
+        onOpenRef.current(ws);
+      }
+    };
+    conn.onOpenCallbacks.add(onOpenCb);
+    // 如果连接已建立，立即触发（if already connected, fire immediately）
+    if (conn.ws && conn.ws.readyState === WebSocket.OPEN) {
+      try { onOpenCb(conn.ws); } catch { /* ignore */ }
+    }
+
     return () => {
       conn.listeners.delete(listener);
+      conn.onOpenCallbacks.delete(onOpenCb);
       if (conn.listeners.size === 0) {
         conn.destroy();
       }
