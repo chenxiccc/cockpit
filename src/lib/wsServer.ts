@@ -18,6 +18,7 @@ import { runBrowserHandler } from './effect/browserHandler';
 import { runJupyterHandler } from './effect/jupyterHandler';
 import { runTerminalHandler } from './effect/terminalHandler';
 import { wireCodeIndexToFileWatcher } from './codeIndexSync';
+import { removeFromAllSubscriptions } from './streamSubscribers';
 
 // Wire fileWatcher → codeIndex lazy sync. wsServer is on the guaranteed
 // server-boot path, so calling this at module top-level runs it exactly once
@@ -66,7 +67,11 @@ const wss: WebSocketServer = g_ws.__cockpitWss ?? (() => {
     } else if (pathname === '/ws/global-state') {
       // Keep globalStateClients populated so broadcastToGlobalState can reach this socket
       globalStateClients.add(ws);
-      ws.on('close', () => globalStateClients.delete(ws));
+      ws.on('close', () => {
+        globalStateClients.delete(ws);
+        // 清理该连接的所有流订阅（clean up all stream subscriptions for this socket）
+        removeFromAllSubscriptions(ws);
+      });
       runGlobalStateHandler(ws);
     } else if (pathname === '/ws/terminal') {
       runTerminalHandler(ws, query.projectCwd as string);
