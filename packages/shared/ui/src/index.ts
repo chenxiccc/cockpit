@@ -63,7 +63,23 @@ export {
   useSwipeContext,
   type ViewType,
 } from './SwipeableViewContainer';
+export { MobileBottomTabs } from './MobileBottomTabs';
 export { SwipeablePages } from './SwipeablePages';
+
+// 移动端检测 Hooks
+// Device detection hooks
+export {
+  useMediaQuery,
+  useIsMobile,
+  useHasCoarsePointer,
+  useHasTouchCapability,
+  getIsMobileSync,
+  MOBILE_BREAKPOINT,
+} from './useMediaQuery';
+
+// 触摸滑动手势 Hook
+// Touch swipe gesture hook
+export { useSwipeGesture } from './useSwipeGesture';
 
 // Generic in-memory file navigation history (back/forward stack for Cmd+Click jumps)
 export { useNavigationHistory, type NavEntry } from './useNavigationHistory';

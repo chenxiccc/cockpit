@@ -285,6 +285,92 @@ body {
   overscroll-behavior-x: none;
 }
 
+/* ============================================
+   移动端全局适配 / Mobile Global Adaptation
+   ============================================ */
+
+@media (max-width: 767px) {
+  html {
+    font-size: 16px;              /* 移动端 16px，方便触控阅读 + 防止 iOS 输入框缩放 */
+    touch-action: manipulation;    /* 消除 300ms 点击延迟 */
+    -webkit-text-size-adjust: 100%; /* 禁止 iOS 横屏时自动缩放文字 */
+  }
+
+  /* 移动端允许橡皮筋滚动效果（用户预期），桌面端保持 none 防止双滚动条 */
+  html, body {
+    overscroll-behavior: auto;
+  }
+}
+
+/* ===== dvh 降级方案 / dvh fallback =====
+   Tailwind 的 h-dvh 在 @supports 内部使用 dvh 单位，
+   不支持的浏览器（iOS < 15.4）会退化为 height: auto。
+   此处为关键容器提供显式降级 */
+@supports not (height: 100dvh) {
+  .h-dvh-fallback {
+    height: 100vh;
+  }
+}
+
+/* ===== safe-area CSS 变量暴露 / safe-area CSS variable exposure =====
+   将 env() 绑定为 CSS 自定义属性，方便在 Tailwind 类名中引用 */
+:root {
+  --safe-area-inset-top: env(safe-area-inset-top, 0px);
+  --safe-area-inset-bottom: env(safe-area-inset-bottom, 0px);
+  --safe-area-inset-left: env(safe-area-inset-left, 0px);
+  --safe-area-inset-right: env(safe-area-inset-right, 0px);
+}
+
+/* ============================================
+   触摸设备 hover 降级 / Touch Device Hover Degradation
+   ============================================ */
+
+/* 触摸设备：装饰性 hover 效果降级为 active（手指按下时触发）
+   Touch devices: degrade decorative hover to active */
+@media (hover: none) and (pointer: coarse) {
+  /* 颜色类 hover 降级 */
+  .hover\:text-foreground:active { color: hsl(var(--foreground)); }
+  .hover\:text-brand:active { color: hsl(var(--brand)); }
+  .hover\:text-muted-foreground:active { color: hsl(var(--muted-foreground)); }
+  .hover\:text-destructive:active { color: hsl(var(--destructive)); }
+
+  /* 背景类 hover 降级 */
+  .hover\:bg-accent:active { background-color: hsl(var(--accent)); }
+  .hover\:bg-brand\/10:active { background-color: hsl(var(--brand) / 0.1); }
+  .hover\:bg-secondary:active { background-color: hsl(var(--secondary)); }
+  .hover\:bg-muted:active { background-color: hsl(var(--muted)); }
+
+  /* 透明度 hover 降级 — 移动端始终显示（替代 group-hover/opacity-0 模式） */
+  .group-hover\:opacity-100 { opacity: 1 !important; }
+  .group-hover\:opacity-60 { opacity: 0.6 !important; }
+  .opacity-0.group-hover\:opacity-0 { opacity: 0.3 !important; }
+}
+
+/* ============================================
+   touch-action 策略 / Touch Action Strategy
+   ============================================
+
+   移动端 touch-action 策略：
+   - html: manipulation（消除 300ms 延迟，见上方 @media 块）
+   - 底部 Tab 导航: manipulation（各按钮内联 touch-manipulation 类）
+   - 面板内容区: auto（默认，允许垂直滚动）
+   - 侧边栏抽屉: 不需要 touch-action none（抽屉本身不滚动） */
+
+/* ============================================
+   终端容器 dvh 降级 / Terminal dvh Fallback
+   ============================================
+
+   对性能敏感的区域（如 xterm.js 终端），dvh 在地址栏变化时会频繁重排。
+   移动端使用 position: fixed 替代 dvh（参考 yepanywhere 策略）。 */
+@media (max-width: 767px) {
+  .terminal-container-mobile {
+    position: fixed;
+    top: 0; left: 0; right: 0; bottom: 0;
+    padding-top: env(safe-area-inset-top, 0px);
+    padding-bottom: env(safe-area-inset-bottom, 0px);
+  }
+}
+
 /* ---- 滚动条样式 ---- */
 * {
   scrollbar-width: thin;

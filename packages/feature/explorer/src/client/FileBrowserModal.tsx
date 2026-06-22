@@ -783,9 +783,9 @@ export function FileBrowserModal({ onClose, cwd, initialTab = 'tree', tabSwitchT
     <MenuContainerProvider container={menuContainer}>
       <div ref={menuContainerRef} className="bg-card w-full h-full flex flex-col relative">
         {/* Content */}
-        <div className="flex-1 flex overflow-hidden">
+        <div className="flex-1 flex flex-col sm:flex-row overflow-hidden">
           {/* Left Panel */}
-          <div className="w-80 flex-shrink-0 border-r border-border flex flex-col overflow-hidden">
+          <div className="w-full sm:w-80 flex-shrink-0 border-r border-border flex flex-col overflow-hidden">
             {/* Tabs */}
             <div className="flex border-b border-border">
               <button

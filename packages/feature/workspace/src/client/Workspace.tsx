@@ -437,7 +437,7 @@ export function Workspace({ initialCwd, initialSessionId }: WorkspaceProps) {
   }
 
   return (
-    <div className="h-screen flex bg-background overflow-hidden">
+    <div className="h-dvh sm:h-screen h-dvh-fallback flex flex-col sm:flex-row bg-background overflow-hidden">
       {/* Left project list */}
       <ProjectSidebar
         projects={projects}

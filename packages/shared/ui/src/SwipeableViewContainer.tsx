@@ -1,6 +1,8 @@
 'use client';
 
 import { useRef, useEffect, useState, ReactNode, createContext, useContext } from 'react';
+import { useIsMobile } from './useMediaQuery';
+import { MobileBottomTabs } from './MobileBottomTabs';
 
 export type ViewType = 'agent' | 'explorer' | 'console';
 
@@ -66,6 +68,10 @@ export function SwipeableViewContainer({ activeView, onViewChange, children }: S
   // Whether a drag is in progress
   const [isDragging, setIsDragging] = useState(false);
 
+  // 移动端检测 — 移动端禁用 wheel 事件监听
+  // Mobile detection — disable wheel event listener on mobile
+  const isMobile = useIsMobile();
+
   const currentIndex = VIEWS.indexOf(activeView);
   const maxPage = VIEWS.length - 1;
 
@@ -81,8 +87,12 @@ export function SwipeableViewContainer({ activeView, onViewChange, children }: S
     queueMicrotask(() => setDragOffsetPx(0));
   }, [activeView]);
 
-  // Listen to wheel events at the document level
+  // Listen to wheel events at the document level (desktop only)
   useEffect(() => {
+    // 移动端不监听 wheel 事件，使用底部 Tab 导航切换面板
+    // Skip wheel listener on mobile — use bottom tabs instead
+    if (isMobile) return;
+
     const handleWheel = (e: WheelEvent) => {
       // Handle horizontal scroll only
       if (Math.abs(e.deltaX) > Math.abs(e.deltaY) && Math.abs(e.deltaX) > 2) {
@@ -166,7 +176,7 @@ export function SwipeableViewContainer({ activeView, onViewChange, children }: S
     // Listen at document level, capture phase
     document.addEventListener('wheel', handleWheel, { passive: false, capture: true });
     return () => document.removeEventListener('wheel', handleWheel, { capture: true });
-  }, [currentIndex, maxPage, onViewChange]);
+  }, [currentIndex, maxPage, onViewChange, isMobile]);
 
   // Compute underline offset (-1 to 1 range, used by ViewSwitcherBar)
   // Use state to ensure SSR and client consistency
@@ -193,6 +203,7 @@ export function SwipeableViewContainer({ activeView, onViewChange, children }: S
   return (
     <SwipeContext.Provider value={contextValue}>
       {children}
+      {isMobile && <MobileBottomTabs />}
     </SwipeContext.Provider>
   );
 }
@@ -210,8 +221,10 @@ export function SwipeableContent({ children }: SwipeableContentProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const innerRef = useRef<HTMLDivElement>(null);
 
+  const isMobile = useIsMobile();
   const currentIndex = VIEWS.indexOf(activeView);
   const pageCount = VIEWS.length;
+  const childrenArray = Array.isArray(children) ? children : [children];
 
   // Prevent browser from auto-scrolling
   useEffect(() => {
@@ -237,6 +250,26 @@ export function SwipeableContent({ children }: SwipeableContentProps) {
     const totalPercent = basePercent + (Number.isFinite(offsetPercent) ? offsetPercent : 0);
     return `translateX(${totalPercent}%)`;
   };
+
+  // 移动端：使用 display 切换（block/hidden），不依赖 transform 滑动
+  // Mobile: use display toggle (block/hidden), no transform-based sliding
+  if (isMobile) {
+    return (
+      <div
+        ref={containerRef}
+        className="flex-1 overflow-hidden relative"
+      >
+        {childrenArray.map((child, i) => (
+          <div
+            key={VIEWS[i]}
+            className={`w-full absolute inset-0 ${i === currentIndex ? 'block' : 'hidden'}`}
+          >
+            {child}
+          </div>
+        ))}
+      </div>
+    );
+  }
 
   return (
     <div

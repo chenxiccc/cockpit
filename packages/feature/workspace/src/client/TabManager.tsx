@@ -270,7 +270,7 @@ export function TabManager({ initialCwd, initialSessionId }: TabManagerProps) {
   return (
     <ChatProvider>
     <SwipeableViewContainer activeView={activeView} onViewChange={handleViewChange}>
-    <div className="flex h-screen bg-card">
+    <div className="flex flex-col h-full sm:h-screen bg-card">
       {/* Main Content */}
       <div className="flex-1 flex flex-col min-w-0">
         {/* Top bar - always visible */}
@@ -297,7 +297,7 @@ export function TabManager({ initialCwd, initialSessionId }: TabManagerProps) {
         {initialCwd ? (
           <SwipeableContent>
             {/* AGENT view: Tab bar + Chat */}
-            <div className="w-1/3 h-full flex flex-col overflow-hidden">
+            <div className="w-full sm:w-1/3 h-full flex flex-col overflow-hidden">
               <PanelPortalProvider>
                 <div className="w-full h-full flex flex-col">
                   <TabBar
@@ -354,7 +354,7 @@ export function TabManager({ initialCwd, initialSessionId }: TabManagerProps) {
             </div>
 
             {/* EXPLORER view: FileBrowser */}
-            <div className="w-1/3 h-full overflow-hidden">
+            <div className="w-full sm:w-1/3 h-full overflow-hidden">
               <PanelPortalProvider>
                 <FileBrowserModal
                   onClose={() => handleViewChange('agent')}
@@ -368,7 +368,7 @@ export function TabManager({ initialCwd, initialSessionId }: TabManagerProps) {
             </div>
 
             {/* CONSOLE view: command execution + browser */}
-            <div className="w-1/3 h-full overflow-hidden">
+            <div className="w-full sm:w-1/3 h-full overflow-hidden">
               <PanelPortalProvider>
                 <ConsoleView cwd={initialCwd} tabId="default" onOpenNote={handleOpenNote} />
               </PanelPortalProvider>

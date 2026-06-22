@@ -41,6 +41,10 @@ export const viewport: Viewport = {
     { media: "(prefers-color-scheme: light)", color: "#f9f9fb" },
     { media: "(prefers-color-scheme: dark)", color: "#111113" },
   ],
+  width: "device-width",
+  initialScale: 1,
+  maximumScale: 1,
+  userScalable: false,
 };
 
 export default function RootLayout({
@@ -71,7 +75,7 @@ export default function RootLayout({
         <script src="/boot.js" />
       </head>
       <body
-        className={`${inter.variable} ${lora.variable} ${jetbrainsMono.variable} antialiased overflow-hidden`}
+        className={`${inter.variable} ${lora.variable} ${jetbrainsMono.variable} antialiased overflow-auto sm:overflow-hidden`}
       >
         <Providers>
           {children}

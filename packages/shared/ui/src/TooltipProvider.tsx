@@ -21,6 +21,10 @@ import { createPortal } from 'react-dom';
  *      forwards `data-tooltip` to its child via `cloneElement`. Same
  *      ergonomics as before, no behavior change at call sites.
  *
+ * 交互模式 / Interaction modes:
+ *   - 桌面端 (pointer: fine) — mouseover/mousemove 触发，300ms 延迟
+ *   - 触摸设备 (pointer: coarse) — touchstart 触发，无延迟，touchend 关闭
+ *
  * Visual: brand-bordered popover with mono font. Single source of truth —
  * change once, the whole app updates.
  */
@@ -52,6 +56,12 @@ export function TooltipProvider() {
   const [pos, setPos] = useState<{ left: number; top: number }>({ left: 0, top: 0 });
   const [mounted, setMounted] = useState(false);
 
+  // 触摸设备检测 — touch 设备上 tooltip 在 touchstart 触发
+  // Touch device detection — show tooltip on touchstart for touch devices.
+  // 每次事件处理时动态检测（而非静态缓存），以支持 DevTools 设备模拟切换。
+  // Checked on every event (not statically cached) to support DevTools device emulation.
+  const isTouchDevice = () => window.matchMedia('(pointer: coarse)').matches;
+
   // Avoid hydration mismatch — Portal target (document.body) only exists client-side.
   useEffect(() => setMounted(true), []);
 
@@ -63,19 +73,25 @@ export function TooltipProvider() {
       }
     };
 
+    const hide = () => {
+      cancelTimer();
+      if (tipRef.current) setTip(null);
+    };
+
+    // 桌面端：mouseover 延迟显示
+    // Desktop: show on mouseover with delay
     const onOver = (e: MouseEvent) => {
+      if (isTouchDevice()) return; // 触摸设备跳过 mouse 事件
       const text = findTooltipText(e.target);
       if (!text) {
         cancelTimer();
         if (tipRef.current) setTip(null);
         return;
       }
-      // Already showing the same text — just track cursor.
       if (tipRef.current && tipRef.current.text === text) {
         setTip({ text, x: e.clientX, y: e.clientY });
         return;
       }
-      // New target — schedule the show.
       cancelTimer();
       const x = e.clientX;
       const y = e.clientY;
@@ -86,8 +102,7 @@ export function TooltipProvider() {
     };
 
     const onMove = (e: MouseEvent) => {
-      // Skip the parent walk on every pixel move when no tip is showing —
-      // mouseover already handles target changes.
+      if (isTouchDevice()) return;
       if (!tipRef.current) return;
       const text = findTooltipText(e.target);
       if (!text) {
@@ -99,21 +114,44 @@ export function TooltipProvider() {
     };
 
     const onLeave = () => {
+      if (isTouchDevice()) return;
       cancelTimer();
       if (tipRef.current) setTip(null);
+    };
+
+    // 触摸设备：touchstart 立即显示，touchend 关闭
+    // Touch device: show on touchstart, hide on touchend
+    const onTouchStart = (e: TouchEvent) => {
+      if (!isTouchDevice()) return;
+      const text = findTooltipText(e.target);
+      if (!text) { hide(); return; }
+      const touch = e.touches[0];
+      if (!touch) return;
+      cancelTimer();
+      setTip({ text, x: touch.clientX, y: touch.clientY });
+    };
+
+    const onTouchEnd = () => {
+      if (!isTouchDevice()) return;
+      hide();
     };
 
     document.addEventListener('mouseover', onOver, true);
     document.addEventListener('mousemove', onMove);
     document.addEventListener('mouseleave', onLeave);
-    // Hide immediately on any click — the user is acting, not reading.
     document.addEventListener('mousedown', onLeave);
+    document.addEventListener('touchstart', onTouchStart, { capture: true, passive: true });
+    document.addEventListener('touchend', onTouchEnd, { passive: true });
+    document.addEventListener('touchcancel', onTouchEnd, { passive: true });
 
     return () => {
       document.removeEventListener('mouseover', onOver, true);
       document.removeEventListener('mousemove', onMove);
       document.removeEventListener('mouseleave', onLeave);
       document.removeEventListener('mousedown', onLeave);
+      document.removeEventListener('touchstart', onTouchStart, true);
+      document.removeEventListener('touchend', onTouchEnd);
+      document.removeEventListener('touchcancel', onTouchEnd);
       cancelTimer();
     };
   }, []);
