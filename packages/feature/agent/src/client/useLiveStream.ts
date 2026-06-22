@@ -49,6 +49,12 @@ export function useLiveStream({
   // （seen seq set for dedup — replay events may overlap with real-time events）
   const seenSeqRef = useRef<Set<number>>(new Set());
 
+  // 当前 streaming 的 assistant 消息 ID 追踪
+  // 解决快速事件批处理下，同一渲染周期内多个 stream-chunk 各自创建新消息的问题
+  // （tracks the current streaming assistant message ID to prevent duplicate
+  //   message creation when multiple stream-chunks arrive in the same render cycle）
+  const streamingMessageIdRef = useRef<string | null>(null);
+
   // 保持 messages 的最新引用，供 onOpen 回调使用（keep latest messages ref for onOpen callback）
   const messagesRef = useRef(messages);
   messagesRef.current = messages;
@@ -73,8 +79,9 @@ export function useLiveStream({
   const handleOpen = useCallback(
     (ws: WebSocket) => {
       if (!sessionId || !cwd) return;
-      // 重置去重集合（reset dedup set on new connection）
+      // 重置去重集合和 streaming 追踪（reset dedup set and streaming tracker on new connection）
       seenSeqRef.current = new Set();
+      streamingMessageIdRef.current = null;
       // 发送订阅消息，请求历史重放（对标 claudecodeui 的 chat.subscribe + replayEvents）
       // （send subscribe message to request replay of historical events）
       ws.send(
@@ -129,6 +136,7 @@ export function useLiveStream({
           streamFlushTimerRef.current = null;
         }
         flushStreamBuffer();
+        streamingMessageIdRef.current = null;
         setMessages((prev) =>
           prev.map((msg) =>
             msg.isStreaming ? { ...msg, isStreaming: false } : msg,
@@ -140,6 +148,7 @@ export function useLiveStream({
       // ── error：错误处理 ──
       if (event.type === 'error') {
         const errorText = String((event as { error?: string }).error || '');
+        streamingMessageIdRef.current = null;
         setMessages((prev) =>
           prev.map((msg) =>
             msg.isStreaming
@@ -162,58 +171,82 @@ export function useLiveStream({
         ) {
           const deltaText = streamEvent.delta.text || '';
 
-          // 使用 messagesRef 获取最新消息列表（use latest messages from ref）
-          const currentMessages = messagesRef.current;
-          const lastAssistant =
-            currentMessages.length > 0
-              ? currentMessages[currentMessages.length - 1]
-              : null;
+          // 优先使用 streamingMessageIdRef 判断当前是否已有 streaming 消息
+          // （prefer streamingMessageIdRef to avoid duplicate message creation
+          //   when multiple events arrive in the same render cycle）
+          const trackedId = streamingMessageIdRef.current;
 
-          if (lastAssistant && lastAssistant.role === 'assistant') {
-            if (lastAssistant.isStreaming) {
-              // 追加到现有 streaming 消息（append to existing streaming message）
-              const messageId = lastAssistant.id;
-              if (
-                !streamBufferRef.current ||
-                streamBufferRef.current.messageId !== messageId
-              ) {
-                streamBufferRef.current = { messageId, text: deltaText };
-              } else {
-                streamBufferRef.current.text += deltaText;
-              }
-              if (!streamFlushTimerRef.current) {
-                streamFlushTimerRef.current = setTimeout(flushStreamBuffer, 50);
-              }
+          if (trackedId) {
+            // 追加到已有的 streaming 消息（append to existing tracked streaming message）
+            if (
+              !streamBufferRef.current ||
+              streamBufferRef.current.messageId !== trackedId
+            ) {
+              streamBufferRef.current = { messageId: trackedId, text: deltaText };
             } else {
-              // 修复：磁盘历史中的 assistant 消息（isStreaming: false），
-              // 流尚未结束 — 原地转为 streaming 而非创建新消息，避免重复。
-              // （Fix: disk-loaded assistant message with isStreaming: false —
-              //   convert it in-place to streaming instead of creating a duplicate.）
-              setMessages((prev) =>
-                prev.map((msg, i) =>
-                  i === prev.length - 1
-                    ? {
-                        ...msg,
-                        isStreaming: true,
-                        content: (msg.content || '') + deltaText,
-                      }
-                    : msg,
-                ),
-              );
+              streamBufferRef.current.text += deltaText;
+            }
+            if (!streamFlushTimerRef.current) {
+              streamFlushTimerRef.current = setTimeout(flushStreamBuffer, 50);
             }
           } else {
-            // 创建新的 assistant 占位消息（create new assistant placeholder message）
-            const newAssistantId = `assistant-${Date.now()}`;
-            setMessages((prev) => [
-              ...prev,
-              {
-                id: newAssistantId,
-                role: 'assistant' as const,
-                content: deltaText,
-                toolCalls: [],
-                isStreaming: true,
-              },
-            ]);
+            // 没有 tracked streaming 消息 — 检查 messages 中最后一条
+            // （no tracked streaming message — check the last message in the list）
+            const currentMessages = messagesRef.current;
+            const lastAssistant =
+              currentMessages.length > 0
+                ? currentMessages[currentMessages.length - 1]
+                : null;
+
+            if (lastAssistant && lastAssistant.role === 'assistant') {
+              if (lastAssistant.isStreaming) {
+                // 追加到现有 streaming 消息（append to existing streaming message）
+                streamingMessageIdRef.current = lastAssistant.id;
+                const messageId = lastAssistant.id;
+                if (
+                  !streamBufferRef.current ||
+                  streamBufferRef.current.messageId !== messageId
+                ) {
+                  streamBufferRef.current = { messageId, text: deltaText };
+                } else {
+                  streamBufferRef.current.text += deltaText;
+                }
+                if (!streamFlushTimerRef.current) {
+                  streamFlushTimerRef.current = setTimeout(flushStreamBuffer, 50);
+                }
+              } else {
+                // 磁盘历史中的 assistant 消息（isStreaming: false），
+                // 流尚未结束 — 原地转为 streaming 而非创建新消息，避免重复。
+                // （disk-loaded assistant message with isStreaming: false —
+                //   convert it in-place to streaming instead of creating a duplicate.）
+                streamingMessageIdRef.current = lastAssistant.id;
+                setMessages((prev) =>
+                  prev.map((msg, i) =>
+                    i === prev.length - 1
+                      ? {
+                          ...msg,
+                          isStreaming: true,
+                          content: (msg.content || '') + deltaText,
+                        }
+                      : msg,
+                  ),
+                );
+              }
+            } else {
+              // 创建新的 assistant 占位消息（create new assistant placeholder message）
+              const newAssistantId = `assistant-${Date.now()}`;
+              streamingMessageIdRef.current = newAssistantId;
+              setMessages((prev) => [
+                ...prev,
+                {
+                  id: newAssistantId,
+                  role: 'assistant' as const,
+                  content: deltaText,
+                  toolCalls: [],
+                  isStreaming: true,
+                },
+              ]);
+            }
           }
         }
         return;
@@ -296,6 +329,7 @@ export function useLiveStream({
           streamFlushTimerRef.current = null;
         }
         flushStreamBuffer();
+        streamingMessageIdRef.current = null;
         setMessages((prev) =>
           prev.map((msg) =>
             msg.isStreaming
@@ -316,13 +350,13 @@ export function useLiveStream({
   });
 
   // ── 组件卸载时清理（cleanup on unmount）──
-  // 发送 unsubscribe-stream 并 flush buffer
   useEffect(() => {
     return () => {
       if (streamFlushTimerRef.current) {
         clearTimeout(streamFlushTimerRef.current);
-        flushStreamBuffer();
       }
+      // 组件已卸载，直接丢弃 buffer 不调用 setMessages（避免 React 警告）
+      streamBufferRef.current = null;
     };
-  }, [flushStreamBuffer]);
+  }, []);
 }

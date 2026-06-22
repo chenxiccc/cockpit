@@ -149,13 +149,14 @@ export const handleGlobalState = (
           // 重放环形缓冲区中的历史事件，让新客户端立即追上进度
           // （对标 claudecodeui 的 replayEvents 和 yepanywhere 的 getMessageHistory）
           const replay = getReplay(m.cwd, m.sessionId);
-          for (const event of replay) {
-            try {
-              if (rawWs.readyState === rawWs.OPEN) {
+          if (replay.length > 0 && rawWs.readyState === rawWs.OPEN) {
+            for (const event of replay) {
+              try {
                 rawWs.send(JSON.stringify(event));
+              } catch {
+                // 发送失败则停止重放（stop replay on send error）
+                break;
               }
-            } catch {
-              /* ignore send errors */
             }
           }
         } else if (m.type === 'unsubscribe-stream' && m.cwd && m.sessionId) {

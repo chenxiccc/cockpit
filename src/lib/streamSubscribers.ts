@@ -45,7 +45,10 @@ export function subscribeStream(cwd: string, sessionId: string, ws: WebSocket): 
 /** 取消订阅某个 session 的流式消息（unsubscribe a WebSocket from a session's stream） */
 export function unsubscribeStream(cwd: string, sessionId: string, ws: WebSocket): void {
   const key = sessionKey(cwd, sessionId);
-  streamSubscribers.get(key)?.delete(ws);
+  const subs = streamSubscribers.get(key);
+  if (!subs) return;
+  subs.delete(ws);
+  if (subs.size === 0) streamSubscribers.delete(key);
 }
 
 /** 从所有订阅中移除该 WebSocket（clean up all subscriptions for a disconnected socket） */
